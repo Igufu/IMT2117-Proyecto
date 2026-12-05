@@ -1,0 +1,291 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\usetheme[progressbar=frametitle,numbering=fraction]{metropolis}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+
+\definecolor{verde}{HTML}{00463C}
+\definecolor{coral}{HTML}{E5533D}
+\definecolor{lima}{HTML}{3F9B2A}
+\definecolor{ocup}{HTML}{BFD3CC}
+\setbeamercolor{frametitle}{bg=verde,fg=white}
+\setbeamercolor{progress bar}{fg=coral,bg=ocup}
+\setbeamercolor{title separator}{fg=coral}
+\setbeamercolor{alerted text}{fg=coral}
+\setbeamercolor{example text}{fg=lima}
+\setbeamercolor{block title}{bg=ocup!60,fg=verde}
+\setbeamercolor{block body}{bg=ocup!20}
+
+% Tabla de 11 casillas.  #1: casillas ocupadas (lista no vacía)
+\newcommand{\tabla}[1]{%
+  \foreach \i in {0,...,10}{%
+    \draw[gray!70] (\i,0) rectangle ++(1,1);
+    \node[font=\scriptsize,gray] at (\i+0.5,-0.32) {\i};}
+  \foreach \i in {#1}{\fill[ocup] (\i,0) rectangle ++(1,1); \draw[gray!70] (\i,0) rectangle ++(1,1);}}
+% Sondeo número #2 en la casilla #1, con color #3
+\newcommand{\sondeo}[3]{%
+  \draw[#3,line width=1.6pt] (#1+0.04,0.04) rectangle ++(0.92,0.92);
+  \node[circle,fill=#3,text=white,font=\scriptsize\bfseries,inner sep=1.5pt] at (#1+0.5,1.35) {#2};}
+% Clave #2 escrita dentro de la casilla #1
+\newcommand{\clave}[2]{\node[font=\small\bfseries,text=verde] at (#1+0.5,0.5) {#2};}
+
+\title{Quadratic probing, parte 1}
+\subtitle{Tablas hash desde cero y el costo ideal $1/\varepsilon$}
+\author{Basado en Hu, Kuszmaul, Liang, Walzer, Yu y Zhou (arXiv:2608.28512)}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+% ------------------------------------------------------------
+\begin{frame}{El problema: guardar claves y buscarlas rápido}
+Queremos guardar un conjunto de \textbf{claves} (RUTs, correos, patentes) y luego preguntar
+\begin{center}\emph{``¿está esta clave guardada?''}\end{center}
+\begin{columns}[T]
+\column{0.48\textwidth}
+\begin{block}{Una lista}
+Hay que recorrerla entera: un millón de claves, un millón de comparaciones. \alert{Lento.}
+\end{block}
+\column{0.48\textwidth}
+\begin{block}{Una casilla por cada clave posible}
+Buscar es instantáneo, pero hay $\sim 10^8$ RUTs posibles y guardas pocos. \alert{Desperdicia memoria.}
+\end{block}
+\end{columns}
+\vspace{1mm}
+\textbf{Tabla hash:} un arreglo de solo $n$ casillas, numeradas $0,1,\dots,n-1$, cada una vacía o con una clave.
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{La función hash $h$: a qué casilla va cada clave}
+\begin{itemize}
+\item $x$ es la clave que quieres guardar.
+\item $h$ es una \textbf{regla fija} que convierte una clave en un número de casilla entre $0$ y $n-1$.
+\item $h(x)$ es la casilla \textbf{preferida} de $x$: la primera que pruebas.
+\end{itemize}
+\vspace{2mm}
+Ejemplo: $n=11$ y $h(x)=x \bmod 11$ (el resto de dividir por 11).
+\[
+25 = 2\cdot 11+\mathbf 3 \Rightarrow h(25)=3 \qquad\quad 40 = 3\cdot 11+\mathbf 7 \Rightarrow h(40)=7
+\]
+\begin{center}
+\begin{tikzpicture}[x=0.8cm,y=0.8cm]
+\tabla{3,7}\clave{3}{25}\clave{7}{40}
+\end{tikzpicture}
+\end{center}
+Para buscar el 25 después, recalculas $h(25)=3$ y vas directo a la casilla 3.
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{El supuesto del paper sobre $h$}
+En el análisis no se usa una regla concreta como ``mod 11''. Se supone:
+\begin{block}{Hash uniforme e independiente}
+\begin{itemize}
+\item Cada clave cae en cada casilla con probabilidad $1/n$ (como un dado de $n$ caras).
+\item Lo que sale para una clave no influye en lo que sale para otra.
+\end{itemize}
+\end{block}
+\vspace{2mm}
+Es una idealización de una buena función hash; las que se usan en la práctica se comportan muy parecido.
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{Colisiones}
+Llega $x=47$:\quad $47 = 4\cdot 11 + \mathbf 3 \Rightarrow h(47)=3$. \alert{¡Pero la casilla 3 ya la tiene el 25!}
+\begin{center}
+\begin{tikzpicture}[x=0.8cm,y=0.8cm]
+\tabla{3,7}\clave{3}{25}\clave{7}{40}
+\draw[->,coral,thick] (3.5,2.1) node[above,font=\small]{47 quiere la casilla 3} -- (3.5,1.1);
+\end{tikzpicture}
+\end{center}
+\begin{itemize}
+\item Una \textbf{colisión} ocurre cuando la casilla preferida ya está ocupada.
+\item Son inevitables: hay muchas más claves posibles que casillas.
+\item \textbf{Direccionamiento abierto} (\emph{open addressing}): cada casilla guarda a lo más una clave, así que el 47 debe \textbf{probar otra casilla} del mismo arreglo.
+\end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{La secuencia de sondeo}
+\begin{block}{Definición}
+La \textbf{secuencia de sondeo} de $x$ es la \textbf{lista ordenada de casillas} que $x$ va a intentar (plan A, B, C\ldots). Cada intento es un \textbf{sondeo}. La clave se guarda en la \textbf{primera casilla libre} de su lista.
+\end{block}
+Se arma sumando a $h(x)$ una lista fija de \textbf{saltos} $s_0=0,\ s_1,\ s_2,\dots$:
+\[
+\underbrace{h(x)+s_0}_{\text{sondeo 1}},\ \ \underbrace{h(x)+s_1}_{\text{sondeo 2}},\ \ \underbrace{h(x)+s_2}_{\text{sondeo 3}},\ \ \dots \pmod n
+\]
+\begin{itemize}
+\item \textbf{Saltos fijos}: los mismos $s_i$ para todas las claves; solo cambia $h(x)$.
+\item \textbf{Linear probing}: $s_i=i$ \quad (saltos $0,1,2,3,\dots$)
+\item \textbf{Quadratic probing}: $s_i=i^2$ \quad (saltos $0,1,4,9,\dots$)
+\end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{Linear probing: prueba la siguiente, y la siguiente\ldots}
+Ocupadas: $3,4,5$. Llega una clave con $h=3$. Secuencia: $3,\ 4,\ 5,\ 6,\dots$
+\begin{center}
+\begin{tikzpicture}[x=0.72cm,y=0.72cm]
+\tabla{3,4,5}
+\sondeo{3}{1}{coral}\sondeo{4}{2}{coral}\sondeo{5}{3}{coral}\sondeo{6}{4}{lima}
+\end{tikzpicture}
+\end{center}
+\begin{center}\small
+\begin{tabular}{cccc}
+\toprule
+Sondeo & Salto & Casilla & ¿Libre?\\\midrule
+1 & 0 & 3 & no\\
+2 & 1 & 4 & no\\
+3 & 2 & 5 & no\\
+4 & 3 & 6 & \textbf{sí}\\\bottomrule
+\end{tabular}
+\end{center}
+Se guarda en 6 tras $T=4$ sondeos. El bloque ocupado ahora es $3,4,5,6$: \alert{creció}.
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{Quadratic probing: los saltos son cuadrados}
+Mismas ocupadas: $3,4,5$. Clave con $h=3$. Saltos $0,1,4,9,\dots$ $\Rightarrow$ casillas $3,\ 4,\ 7,\dots$
+\begin{center}
+\begin{tikzpicture}[x=0.72cm,y=0.72cm]
+\tabla{3,4,5}
+\sondeo{3}{1}{coral}\sondeo{4}{2}{coral}\sondeo{7}{3}{lima}
+\end{tikzpicture}
+\end{center}
+\begin{center}\small
+\begin{tabular}{cccc}
+\toprule
+Sondeo & Salto & Casilla & ¿Libre?\\\midrule
+1 & $0^2=0$ & 3 & no\\
+2 & $1^2=1$ & 4 & no\\
+3 & $2^2=4$ & 7 & \textbf{sí}\\\bottomrule
+\end{tabular}
+\end{center}
+Se guarda en 7 tras $T=3$ sondeos. El bloque $3,4,5$ \textbf{no creció}: la clave saltó por encima.
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{¿Y si me paso del final? El ``mod $n$''}
+\begin{columns}[c]
+\column{0.52\textwidth}
+La tabla llega hasta la casilla 10. Si un salto lleva a la ``casilla 12'', se da la vuelta: $12 \bmod 11 = 1$.
+
+\medskip
+La tabla se trata como un \textbf{círculo}.
+
+\medskip
+Quadratic con $h=3$, $n=11$:
+\begin{center}\small
+\begin{tabular}{lccccc}
+\toprule
+Salto & 0 & 1 & 4 & 9 & 16\\
+$3+$salto & 3 & 4 & 7 & 12 & 19\\
+Casilla & 3 & 4 & 7 & \alert{1} & \alert{8}\\\bottomrule
+\end{tabular}
+\end{center}
+\column{0.44\textwidth}
+\begin{center}
+\begin{tikzpicture}[scale=0.85]
+\foreach \i in {0,...,10}{
+  \pgfmathsetmacro\a{90-\i*360/11}
+  \node[draw=gray!70,circle,minimum size=7mm,font=\small] (c\i) at (\a:2) {\i};}
+\foreach \a/\b/\k in {3/4/1,4/7/2,7/1/3,1/8/4}{
+  \draw[->,lima,thick,shorten >=1pt] (c\a) -- node[font=\tiny\bfseries,text=lima,fill=white,inner sep=1pt]{\k} (c\b);}
+\end{tikzpicture}
+\end{center}
+\end{columns}
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{Lo que se mide}
+\begin{itemize}
+\item \textbf{Tiempo de inserción $T$}: número de sondeos hasta encontrar casilla libre (contando el exitoso). Si la preferida está libre, $T=1$.
+\item $T$ es \textbf{aleatorio}: depende de los hashes de todas las claves.
+\item Buscar una clave recorre la \textbf{misma} secuencia y se detiene al encontrarla o al ver una casilla vacía. Por eso basta analizar las inserciones.
+\end{itemize}
+\vspace{2mm}
+\begin{block}{La pregunta del paper}
+¿Cuánto vale $\mathbb E[T]$, el promedio de $T$, cuando la tabla está casi llena?
+\end{block}
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{Factor de carga $1-\varepsilon$}
+\begin{itemize}
+\item \textbf{Factor de carga}: fracción de casillas \textbf{ocupadas}.
+\item $\varepsilon$: fracción de casillas \textbf{libres}. La tabla está llena en una fracción $1-\varepsilon$.
+\end{itemize}
+\vspace{2mm}
+\begin{center}
+\begin{tabular}{cccc}
+\toprule
+$\varepsilon$ & Tabla llena al & Claves (con $n=1000$) & Casillas libres\\\midrule
+$0{,}5$ & 50\% & 500 & 500\\
+$0{,}1$ & 90\% & 900 & 100\\
+$0{,}01$ & 99\% & 990 & 10\\\bottomrule
+\end{tabular}
+\end{center}
+\vspace{2mm}
+Lo interesante es $\varepsilon$ \textbf{chico}: la tabla casi llena.
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{El caso ideal: $1/\varepsilon$ sondeos}
+\emph{Si cada sondeo fuera una casilla al azar, independiente de los anteriores:}
+\begin{itemize}
+\item Cada sondeo encuentra casilla libre con probabilidad $\varepsilon$.
+\item Como lanzar un dado hasta que salga 6: en promedio $6$ lanzamientos.
+\end{itemize}
+\begin{block}{¿Por qué el promedio es $1/p$?}
+Sea $E$ el número promedio de intentos. Siempre haces el primero; con prob.\ $p$ terminas, y con prob.\ $1-p$ quedas como al principio:
+\[ E = 1 + (1-p)\,E \ \Longrightarrow\ p\,E = 1 \ \Longrightarrow\ E=\frac1p. \]
+\end{block}
+Con $p=\varepsilon$: \ $\mathbb E[T]=1/\varepsilon=\varepsilon^{-1}$.\quad Tabla al 90\% $\to$ 10 sondeos; al 99\% $\to$ 100.
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{Notación: $O$ y $\Theta$}
+\begin{itemize}
+\item $\varepsilon^{-1}$ es lo mismo que $\dfrac1\varepsilon$.
+\item $f = O(g)$: ``$f$ es \textbf{a lo más} del orden de $g$''. Existe una constante $C$ con $f\le C\,g$.\\
+Ejemplo: $3/\varepsilon + 7 = O(\varepsilon^{-1})$.
+\item $f=\Theta(g)$: ``\textbf{exactamente} de ese orden'' (a lo más y al menos).
+\end{itemize}
+\vspace{2mm}
+Lo que importa no es la constante, sino \textbf{cómo crece} el costo cuando $\varepsilon\to 0$.
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{Peterson (1957) conjetura, Knuth (1962) refuta}
+\begin{itemize}
+\item \textbf{Peterson:} linear probing cuesta $O(\varepsilon^{-1})$, como el caso ideal.
+\item \textbf{Knuth:} \alert{no}. Linear probing cuesta $\Theta(\varepsilon^{-2})$ \ (aprox.\ $\tfrac12\varepsilon^{-2}$).
+\end{itemize}
+\vspace{1mm}
+\begin{center}
+\begin{tabular}{ccc}
+\toprule
+Tabla llena al & Ideal ($1/\varepsilon$) & Linear probing ($\approx\tfrac12\cdot 1/\varepsilon^2$)\\\midrule
+90\% & 10 & $\approx 50$\\
+99\% & 100 & $\approx 5\,000$\\\bottomrule
+\end{tabular}
+\end{center}
+\vspace{1mm}
+\begin{block}{¿Dónde falla el razonamiento ideal? Clustering}
+Los sondeos de linear probing \textbf{no} son independientes: si la casilla 3 está ocupada, la 4 probablemente también. Las ocupadas forman bloques que crecen y se fusionan.
+\end{block}
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}{Lo que viene}
+\begin{enumerate}
+\item Maurer (1968) propone \textbf{quadratic probing} para escapar del clustering.
+\item Todos creen que logra $O(\varepsilon^{-1})$, pero en más de 50 años nadie lo probó.
+\item Resultados previos: solo para tablas poco llenas, o cotas que dependen de $n$.
+\item \textbf{Teorema 1.1} del paper: $\mathbb E[T]=\varepsilon^{-(1+o(1))}$.
+\end{enumerate}
+\end{frame}
+
+\end{document}
